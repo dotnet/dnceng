@@ -216,22 +216,6 @@ Keep `$top` in `--url-parameters`: an ampersand in an unquoted URL can be interp
 Windows `az.cmd` as a command separator. These checks do not enable workflows or submit an
 intake request and do not replace end-to-end acceptance.
 
-### Test formatting in staging
-
-The formatting tests publish a test-only request workflow and Content Conversion connection in a
-dedicated resource group tagged `Environment=Staging`. They use synthetic messages and return the
-formatted output directly; they do not call the IcM provider or post to Teams. The test resources
-remain in the selected resource group for inspection.
-
-```powershell
-$env:TEAMS_ICM_FORMAT_TEST_SUBSCRIPTION = '<staging-subscription-id>'
-$env:TEAMS_ICM_FORMAT_TEST_RESOURCE_GROUP = '<dedicated-staging-resource-group>'
-Invoke-Pester eng\deployment\tests\TeamsIcmFormatting.Tests.ps1 -Output Detailed
-Remove-Item Env:\TEAMS_ICM_FORMAT_TEST_SUBSCRIPTION, Env:\TEAMS_ICM_FORMAT_TEST_RESOURCE_GROUP
-```
-
-Without both environment variables, these integration tests are skipped.
-
 The `Dotnet Engineering services` WIF service connection uses application
 `fc1eb341-aea4-4a11-8f80-d14b8775b2ba`. Its inherited assignment on the target subscription
 resolves to `Owner`, which supplies both resource deployment and role-assignment permissions. The

@@ -750,7 +750,7 @@
                   "Status": 1,
                   "SourceUserName": "@{outputs('Compose_Reporter')}",
                   "SourceOrigin": "Engineering Services Request Intake",
-                  "AlertSourceIncidentId": "AB12465-@{outputs('Compose_Row_Key')}",
+                  "AlertSourceIncidentId": "@{outputs('Compose_Row_Key')}",
                   "IcmServiceConnectorId": "@{parameters('icmConnectorId')}",
                   "Tags": [
                     "DDFun",
@@ -758,8 +758,7 @@
                     "DNCENG",
                     "DNCENG-Playbook",
                     "Teams-Automation-Created",
-                    "Engineering-Services-Request-Intake",
-                    "AB-12465"
+                    "Engineering-Services-Request-Intake"
                   ]
                 },
                 "headers": {

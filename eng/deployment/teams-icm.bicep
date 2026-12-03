@@ -123,7 +123,6 @@ resource conversionConnection 'Microsoft.Web/connections@2016-06-01' = {
     Environment: 'Production'
     Purpose: 'Teams message HTML to text conversion'
     Service: 'DncEng'
-    WorkItem: '13922'
   }
   properties: {
     api: {
