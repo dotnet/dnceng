@@ -206,11 +206,62 @@
         ]
       }
     },
-    "Compose_Raw_Plain_Text": {
-      "type": "Compose",
-      "inputs": "@trim(replace(replace(replace(replace(replace(replace(replace(replace(string(outputs('Compose_Message')?['body']?['content']), '<p>', ''), '</p>', decodeUriComponent('%0A')), '<br>', decodeUriComponent('%0A')), '<br/>', decodeUriComponent('%0A')), '<br />', decodeUriComponent('%0A')), '<div>', ''), '</div>', decodeUriComponent('%0A')), '&nbsp;', ' '))",
+    "Initialize_Plain_Text": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "PlainText",
+            "type": "string",
+            "value": "@string(outputs('Compose_Message')?['body']?['content'])"
+          }
+        ]
+      },
       "runAfter": {
         "Accept_New_Or_Existing_Reservation": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Normalize_Plain_Text": {
+      "type": "SetVariable",
+      "inputs": {
+        "name": "PlainText",
+        "value": "@replace(replace(replace(replace(replace(replace(variables('PlainText'), '<p>', ''), '</p>', decodeUriComponent('%0A')), '<br>', decodeUriComponent('%0A')), '<br/>', decodeUriComponent('%0A')), '<br />', decodeUriComponent('%0A')), '</div>', decodeUriComponent('%0A'))"
+      },
+      "runAfter": {
+        "Initialize_Plain_Text": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Strip_Html_Tags": {
+      "type": "Until",
+      "expression": "@if(contains(variables('PlainText'), '<'), not(contains(substring(variables('PlainText'), indexOf(variables('PlainText'), '<')), '>')), true)",
+      "limit": {
+        "count": 5000,
+        "timeout": "PT1M"
+      },
+      "actions": {
+        "Remove_Next_Html_Tag": {
+          "type": "SetVariable",
+          "inputs": {
+            "name": "PlainText",
+            "value": "@concat(substring(variables('PlainText'), 0, indexOf(variables('PlainText'), '<')), substring(variables('PlainText'), add(indexOf(variables('PlainText'), '<'), add(indexOf(substring(variables('PlainText'), indexOf(variables('PlainText'), '<')), '>'), 1))))"
+          }
+        }
+      },
+      "runAfter": {
+        "Normalize_Plain_Text": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Compose_Raw_Plain_Text": {
+      "type": "Compose",
+      "inputs": "@trim(replace(replace(replace(replace(replace(replace(variables('PlainText'), '&nbsp;', ' '), '&amp;', '&'), '&lt;', '<'), '&gt;', '>'), '&quot;', '\"'), '&#39;', decodeUriComponent('%27')))",
+      "runAfter": {
+        "Strip_Html_Tags": [
           "Succeeded"
         ]
       }
@@ -557,7 +608,7 @@
       "actions": {
         "Compose_IcM_Description": {
           "type": "Compose",
-          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), if(outputs('Compose_Is_Structured'), '', concat('Original Teams message:', decodeUriComponent('%0A'), outputs('Compose_Raw_Plain_Text'), decodeUriComponent('%0A%0A'))), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action'), decodeUriComponent('%0A%0A'), '---', decodeUriComponent('%0A'), 'Incident Details (4W)', decodeUriComponent('%0A'), 'Who: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'What: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'When: Teams message posted at ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Where: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A%0A'), 'Operational Context', decodeUriComponent('%0A'), 'Owning team: ', parameters('operationalContext')?['ownership']?['team'], decodeUriComponent('%0A'), 'Owning service: ', parameters('operationalContext')?['ownership']?['service'], decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation Guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation Before Resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing Info', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Operational context catalog: ', parameters('operationalContext')?['catalogVersion'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
+          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), 'Request details', decodeUriComponent('%0A'), if(outputs('Compose_Is_Structured'), concat('Who/customer affected: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence or build/job URL: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action')), outputs('Compose_Raw_Plain_Text')), decodeUriComponent('%0A%0A'), 'Operational context', decodeUriComponent('%0A'), 'Owning team: ', parameters('operationalContext')?['ownership']?['team'], decodeUriComponent('%0A'), 'Owning service: ', parameters('operationalContext')?['ownership']?['service'], decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation before resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing information', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Teams message posted at: ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
         },
         "Create_And_Parse_IcM": {
           "type": "Scope",
