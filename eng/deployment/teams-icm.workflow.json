@@ -78,7 +78,7 @@
     },
     "Compose_Row_Key": {
       "type": "Compose",
-      "inputs": "@replace(replace(replace(replace(string(outputs('Compose_Message')?['id']), '/', '_'), '\\', '_'), '#', '_'), '?', '_')",
+      "inputs": "@concat('dnceng-teams-', replace(replace(replace(replace(string(outputs('Compose_Message')?['id']), '/', '_'), '\\', '_'), '#', '_'), '?', '_'))",
       "runAfter": {
         "Compose_Message": [
           "Succeeded"

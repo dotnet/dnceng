@@ -70,8 +70,10 @@ in Teams.
 
 The processor stores `Processing`, `Created`, `ReplyPosted`, and `Failed` states in the
 `TeamsIcmIntake` table, including the root message creation time used by the latency monitor.
-Duplicate deliveries are safe because the message ID is reserved before IcM creation and is also
-used in the provider's deterministic source ID.
+Duplicate deliveries are safe because the sanitized message ID, prefixed with `dnceng-teams-`, is
+reserved before IcM creation and is also used as the provider's deterministic source ID. This
+prefix changes both keys: a retry of a message processed with an older key may create a duplicate
+incident.
 
 If 1,000 messages fall inside one polling window, the adapter fails without advancing its
 watermark. This surfaces the backlog through failed-run monitoring instead of silently skipping
