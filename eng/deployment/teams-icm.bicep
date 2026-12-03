@@ -52,6 +52,11 @@ var teamsManagedApiId = subscriptionResourceId(
   location,
   'teams'
 )
+var conversionManagedApiId = subscriptionResourceId(
+  'Microsoft.Web/locations/managedApis',
+  location,
+  'conversionservice'
+)
 var storageTableDataContributorRoleId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
 var workflowDefinition = loadJsonContent('teams-icm.workflow.json')
 var connectorAdapterDefinition = loadJsonContent('teams-icm-connector-adapter.workflow.json')
@@ -111,6 +116,23 @@ resource teamsConnection 'Microsoft.Web/connections@2016-06-01' = {
   }
 }
 
+resource conversionConnection 'Microsoft.Web/connections@2016-06-01' = {
+  name: '${resourcePrefix}-conversion'
+  location: location
+  tags: {
+    Environment: 'Production'
+    Purpose: 'Teams message HTML to text conversion'
+    Service: 'DncEng'
+    WorkItem: '13922'
+  }
+  properties: {
+    api: {
+      id: conversionManagedApiId
+    }
+    displayName: '${resourcePrefix}-conversion'
+  }
+}
+
 resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
   name: logicAppName
   location: location
@@ -135,6 +157,11 @@ resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
             connectionId: teamsConnection.id
             connectionName: teamsConnection.name
             id: teamsManagedApiId
+          }
+          conversionservice: {
+            connectionId: conversionConnection.id
+            connectionName: conversionConnection.name
+            id: conversionManagedApiId
           }
         }
       }

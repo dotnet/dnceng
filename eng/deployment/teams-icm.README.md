@@ -32,6 +32,13 @@ Reporter:
 Severity: 3 or 4
 ```
 
+Teams HTML is converted to plain text by the Microsoft Content Conversion managed connector
+(Preview). The conversion retains link targets and wraps long lines at 80 characters; structured
+fields are parsed by their labels rather than by individual lines. Plain-text messages bypass
+conversion. Line breaks in converted HTML are normalized for playbook and severity matching while
+the description retains them. The connector does not require credentials, but incident creation
+depends on its availability for HTML messages.
+
 ## Architecture
 
 ```text
@@ -201,6 +208,22 @@ az rest --method get `
 Keep `$top` in `--url-parameters`: an ampersand in an unquoted URL can be interpreted by
 Windows `az.cmd` as a command separator. These checks do not enable workflows or submit an
 intake request and do not replace end-to-end acceptance.
+
+### Test formatting in staging
+
+The formatting tests publish a test-only request workflow and Content Conversion connection in a
+dedicated resource group tagged `Environment=Staging`. They use synthetic messages and return the
+formatted output directly; they do not call the IcM provider or post to Teams. The test resources
+remain in the selected resource group for inspection.
+
+```powershell
+$env:TEAMS_ICM_FORMAT_TEST_SUBSCRIPTION = '<staging-subscription-id>'
+$env:TEAMS_ICM_FORMAT_TEST_RESOURCE_GROUP = '<dedicated-staging-resource-group>'
+Invoke-Pester eng\deployment\tests\TeamsIcmFormatting.Tests.ps1 -Output Detailed
+Remove-Item Env:\TEAMS_ICM_FORMAT_TEST_SUBSCRIPTION, Env:\TEAMS_ICM_FORMAT_TEST_RESOURCE_GROUP
+```
+
+Without both environment variables, these integration tests are skipped.
 
 The `Dotnet Engineering services` WIF service connection uses application
 `fc1eb341-aea4-4a11-8f80-d14b8775b2ba`. Its inherited assignment on the target subscription
