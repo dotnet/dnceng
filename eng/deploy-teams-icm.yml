@@ -302,7 +302,7 @@ stages:
             $whatIf = $whatIfJson | ConvertFrom-Json
             $allowedResourcePatterns = @(
               '/providers/Microsoft\.Storage/storageAccounts/dncengicm[a-z0-9]+(?:/tableServices/default(?:/tables/TeamsIcmIntake)?)?(?:/providers/Microsoft\.Authorization/roleAssignments/[0-9a-f-]+)?$'
-              '/providers/Microsoft\.Web/connections/dnceng-teams-icm-teams$'
+              '/providers/Microsoft\.Web/connections/dnceng-teams-icm-(?:teams|conversion)$'
               '/providers/Microsoft\.Logic/workflows/dnceng-teams-icm(?:-connector|-latency-monitor)?(?:/providers/Microsoft\.Insights/diagnosticSettings/send-to-log-analytics)?$'
               '/providers/Microsoft\.OperationalInsights/workspaces/dnceng-teams-icm-logs$'
               '/providers/Microsoft\.Insights/actionGroups/dnceng-teams-icm-failures$'
@@ -379,14 +379,16 @@ stages:
               }
             }
 
-            $connection = az resource show `
-              --resource-group $resourceGroup `
-              --resource-type Microsoft.Web/connections `
-              --name dnceng-teams-icm-teams `
-              --output json | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or
-                @($connection.properties.statuses | Where-Object { $_.status -eq 'Connected' }).Count -eq 0) {
-              throw 'The production Teams connection is not Connected after deployment.'
+            foreach ($connectionName in @('dnceng-teams-icm-teams', 'dnceng-teams-icm-conversion')) {
+              $connection = az resource show `
+                --resource-group $resourceGroup `
+                --resource-type Microsoft.Web/connections `
+                --name $connectionName `
+                --output json | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or
+                  @($connection.properties.statuses | Where-Object { $_.status -eq 'Connected' }).Count -eq 0) {
+                throw "The $connectionName connection is not Connected after deployment."
+              }
             }
 
             az storage account show `

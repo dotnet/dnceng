@@ -67,9 +67,18 @@
       "inputs": "@triggerBody()?['message']",
       "runAfter": {}
     },
+    "Compose_Teams_Message_Url": {
+      "type": "Compose",
+      "inputs": "@if(empty(trim(string(outputs('Compose_Message')?['webUrl']))), concat('https://teams.microsoft.com/l/message/', encodeUriComponent(parameters('channelId')), '/', outputs('Compose_Message')?['id'], '?groupId=', parameters('teamId'), '&tenantId=72f988bf-86f1-41af-91ab-2d7cd011db47&createdTime=', outputs('Compose_Message')?['id'], '&parentMessageId=', outputs('Compose_Message')?['id']), trim(string(outputs('Compose_Message')?['webUrl'])))",
+      "runAfter": {
+        "Compose_Message": [
+          "Succeeded"
+        ]
+      }
+    },
     "Compose_Row_Key": {
       "type": "Compose",
-      "inputs": "@replace(replace(replace(replace(string(outputs('Compose_Message')?['id']), '/', '_'), '\\', '_'), '#', '_'), '?', '_')",
+      "inputs": "@concat('dnceng-teams-', replace(replace(replace(replace(string(outputs('Compose_Message')?['id']), '/', '_'), '\\', '_'), '#', '_'), '?', '_'))",
       "runAfter": {
         "Compose_Message": [
           "Succeeded"
@@ -206,23 +215,186 @@
         ]
       }
     },
-    "Compose_Raw_Plain_Text": {
-      "type": "Compose",
-      "inputs": "@trim(replace(replace(replace(replace(replace(replace(replace(replace(string(outputs('Compose_Message')?['body']?['content']), '<p>', ''), '</p>', decodeUriComponent('%0A')), '<br>', decodeUriComponent('%0A')), '<br/>', decodeUriComponent('%0A')), '<br />', decodeUriComponent('%0A')), '<div>', ''), '</div>', decodeUriComponent('%0A')), '&nbsp;', ' '))",
+    "Initialize_Plain_Text": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "PlainText",
+            "type": "string",
+            "value": ""
+          }
+        ]
+      },
       "runAfter": {
         "Accept_New_Or_Existing_Reservation": [
           "Succeeded"
         ]
       }
     },
+    "Convert_Message_Body": {
+      "type": "If",
+      "expression": {
+        "and": [
+          {
+            "equals": [
+              "@toLower(string(outputs('Compose_Message')?['body']?['contentType']))",
+              "html"
+            ]
+          },
+          {
+            "not": {
+              "equals": [
+                "@trim(string(outputs('Compose_Message')?['body']?['content']))",
+                ""
+              ]
+            }
+          }
+        ]
+      },
+      "actions": {
+        "Convert_Html_To_Text": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['conversionservice']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/html2text",
+            "headers": {
+              "Content-Type": "text/html"
+            },
+            "body": "@string(outputs('Compose_Message')?['body']?['content'])"
+          }
+        },
+        "Set_Converted_Plain_Text": {
+          "type": "SetVariable",
+          "inputs": {
+            "name": "PlainText",
+            "value": "@body('Convert_Html_To_Text')"
+          },
+          "runAfter": {
+            "Convert_Html_To_Text": [
+              "Succeeded"
+            ]
+          }
+        }
+      },
+      "else": {
+        "actions": {
+          "Set_Original_Plain_Text": {
+            "type": "SetVariable",
+            "inputs": {
+              "name": "PlainText",
+              "value": "@string(outputs('Compose_Message')?['body']?['content'])"
+            }
+          }
+        }
+      },
+      "runAfter": {
+        "Initialize_Plain_Text": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Compose_Html_Link_Matching_Source": {
+      "type": "Compose",
+      "inputs": "@replace(string(outputs('Compose_Message')?['body']?['content']), '&amp;', '&')",
+      "runAfter": {
+        "Convert_Message_Body": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Find_Html_Link_Candidates": {
+      "type": "Select",
+      "inputs": {
+        "from": "@split(replace(replace(replace(variables('PlainText'), decodeUriComponent('%0D'), concat(' ', decodeUriComponent('%0D'), ' ')), decodeUriComponent('%0A'), concat(' ', decodeUriComponent('%0A'), ' ')), decodeUriComponent('%09'), concat(' ', decodeUriComponent('%09'), ' ')), ' ')",
+        "select": {
+          "text": "@item()",
+          "prefix": "@if(and(contains(item(), ']'), or(startsWith(toLower(item()), '[http://'), startsWith(toLower(item()), '[https://'))), substring(item(), 1, sub(indexOf(item(), ']'), 1)), '')"
+        }
+      },
+      "runAfter": {
+        "Compose_Html_Link_Matching_Source": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Resolve_Html_Link_Targets": {
+      "type": "Select",
+      "inputs": {
+        "from": "@body('Find_Html_Link_Candidates')",
+        "select": {
+          "text": "@item()?['text']",
+          "prefix": "@item()?['prefix']",
+          "target": "@if(empty(item()?['prefix']), '', if(equals(indexOf(item()?['text'], ']'), lastIndexOf(item()?['text'], ']')), item()?['prefix'], if(equals(length(split(toLower(outputs('Compose_Html_Link_Matching_Source')), toLower(item()?['prefix']))), 2), if(contains(outputs('Compose_Html_Link_Matching_Source'), concat('\"', item()?['prefix'])), concat(item()?['prefix'], first(split(last(split(outputs('Compose_Html_Link_Matching_Source'), concat('\"', item()?['prefix']))), '\"'))), if(contains(outputs('Compose_Html_Link_Matching_Source'), concat(decodeUriComponent('%27'), item()?['prefix'])), concat(item()?['prefix'], first(split(last(split(outputs('Compose_Html_Link_Matching_Source'), concat(decodeUriComponent('%27'), item()?['prefix']))), decodeUriComponent('%27')))), '')), '')))"
+        }
+      },
+      "runAfter": {
+        "Find_Html_Link_Candidates": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Filter_Unresolved_Html_Links": {
+      "type": "Query",
+      "inputs": {
+        "from": "@body('Resolve_Html_Link_Targets')",
+        "where": "@and(not(empty(item()?['prefix'])), not(startsWith(item()?['text'], concat('[', item()?['target'], ']'))))"
+      },
+      "runAfter": {
+        "Resolve_Html_Link_Targets": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Normalize_Html_Link_Segments": {
+      "type": "Select",
+      "inputs": {
+        "from": "@body('Resolve_Html_Link_Targets')",
+        "select": "@if(and(not(empty(item()?['target'])), startsWith(item()?['text'], concat('[', item()?['target'], ']'))), concat(item()?['target'], if(equals(length(item()?['text']), add(length(item()?['target']), 2)), '', concat(' ', substring(item()?['text'], add(length(item()?['target']), 2), sub(length(item()?['text']), add(length(item()?['target']), 2)))))), item()?['text'])"
+      },
+      "runAfter": {
+        "Filter_Unresolved_Html_Links": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Compose_Raw_Plain_Text": {
+      "type": "Compose",
+      "inputs": "@trim(if(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), replace(replace(replace(join(body('Normalize_Html_Link_Segments'), ' '), concat(' ', decodeUriComponent('%0D'), ' '), decodeUriComponent('%0D')), concat(' ', decodeUriComponent('%0A'), ' '), decodeUriComponent('%0A')), concat(' ', decodeUriComponent('%09'), ' '), decodeUriComponent('%09')), variables('PlainText')))",
+      "runAfter": {
+        "Normalize_Html_Link_Segments": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Compose_Search_Text": {
+      "type": "Compose",
+      "inputs": "@if(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), toLower(replace(replace(outputs('Compose_Raw_Plain_Text'), decodeUriComponent('%0D'), ''), decodeUriComponent('%0A'), ' ')), toLower(outputs('Compose_Raw_Plain_Text')))",
+      "runAfter": {
+        "Compose_Raw_Plain_Text": [
+          "Succeeded"
+        ]
+      }
+    },
     "Compose_Plain_Text": {
       "type": "Compose",
-      "inputs": "@if(outputs('Compose_Is_Structured'), outputs('Compose_Raw_Plain_Text'), concat('Title: ', outputs('Compose_Freeform_Title'), decodeUriComponent('%0A'), 'Who/customer affected: Not specified', decodeUriComponent('%0A'), 'Impact: Free-form Teams report', decodeUriComponent('%0A'), 'Affected service/infrastructure: Not specified', decodeUriComponent('%0A'), 'Evidence or build/job URL: ', if(empty(trim(string(outputs('Compose_Message')?['webUrl']))), concat('https://teams.microsoft.com/l/message/', encodeUriComponent(parameters('channelId')), '/', outputs('Compose_Message')?['id'], '?groupId=', parameters('teamId'), '&tenantId=72f988bf-86f1-41af-91ab-2d7cd011db47&createdTime=', outputs('Compose_Message')?['id'], '&parentMessageId=', outputs('Compose_Message')?['id']), trim(string(outputs('Compose_Message')?['webUrl']))), decodeUriComponent('%0A'), 'Requested action: Investigate the reported issue', decodeUriComponent('%0A'), 'Reporter: ', if(empty(trim(string(outputs('Compose_Message')?['from']?['user']?['displayName']))), if(empty(trim(string(outputs('Compose_Message')?['from']?['application']?['displayName']))), 'Teams user', trim(string(outputs('Compose_Message')?['from']?['application']?['displayName']))), trim(string(outputs('Compose_Message')?['from']?['user']?['displayName']))), decodeUriComponent('%0A'), 'Severity: ', if(or(contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev4'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev 4'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev:4'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev: 4'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'severity 4'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'severity:4'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'severity: 4')), '4', if(or(contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev3'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev 3'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev:3'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'sev: 3'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'severity 3'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'severity:3'), contains(toLower(outputs('Compose_Raw_Plain_Text')), 'severity: 3')), '3', string(parameters('defaultSeverity'))))))",
+      "inputs": "@if(outputs('Compose_Is_Structured'), outputs('Compose_Raw_Plain_Text'), concat('Title: ', outputs('Compose_Freeform_Title'), decodeUriComponent('%0A'), 'Who/customer affected: Not specified', decodeUriComponent('%0A'), 'Impact: Free-form Teams report', decodeUriComponent('%0A'), 'Affected service/infrastructure: Not specified', decodeUriComponent('%0A'), 'Evidence or build/job URL: ', outputs('Compose_Teams_Message_Url'), decodeUriComponent('%0A'), 'Requested action: Investigate the reported issue', decodeUriComponent('%0A'), 'Reporter: ', if(empty(trim(string(outputs('Compose_Message')?['from']?['user']?['displayName']))), if(empty(trim(string(outputs('Compose_Message')?['from']?['application']?['displayName']))), 'Teams user', trim(string(outputs('Compose_Message')?['from']?['application']?['displayName']))), trim(string(outputs('Compose_Message')?['from']?['user']?['displayName']))), decodeUriComponent('%0A'), 'Severity: ', if(or(contains(outputs('Compose_Search_Text'), 'sev4'), contains(outputs('Compose_Search_Text'), 'sev 4'), contains(outputs('Compose_Search_Text'), 'sev:4'), contains(outputs('Compose_Search_Text'), 'sev: 4'), contains(outputs('Compose_Search_Text'), 'severity 4'), contains(outputs('Compose_Search_Text'), 'severity:4'), contains(outputs('Compose_Search_Text'), 'severity: 4')), '4', if(or(contains(outputs('Compose_Search_Text'), 'sev3'), contains(outputs('Compose_Search_Text'), 'sev 3'), contains(outputs('Compose_Search_Text'), 'sev:3'), contains(outputs('Compose_Search_Text'), 'sev: 3'), contains(outputs('Compose_Search_Text'), 'severity 3'), contains(outputs('Compose_Search_Text'), 'severity:3'), contains(outputs('Compose_Search_Text'), 'severity: 3')), '3', string(parameters('defaultSeverity'))))))",
       "runAfter": {
         "Compose_Is_Structured": [
           "Succeeded"
         ],
         "Compose_Freeform_Title": [
+          "Succeeded"
+        ],
+        "Compose_Search_Text": [
+          "Succeeded"
+        ],
+        "Compose_Teams_Message_Url": [
           "Succeeded"
         ]
       }
@@ -238,7 +410,7 @@
     },
     "Compose_Freeform_Title": {
       "type": "Compose",
-      "inputs": "@take(if(empty(trim(string(outputs('Compose_Message')?['subject']))), trim(first(split(outputs('Compose_Raw_Plain_Text'), decodeUriComponent('%0A')))), trim(string(outputs('Compose_Message')?['subject']))), 200)",
+      "inputs": "@take(if(empty(trim(string(outputs('Compose_Message')?['subject']))), if(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), trim(replace(first(split(outputs('Compose_Raw_Plain_Text'), decodeUriComponent('%0A%0A'))), decodeUriComponent('%0A'), ' ')), trim(first(split(outputs('Compose_Raw_Plain_Text'), decodeUriComponent('%0A'))))), trim(string(outputs('Compose_Message')?['subject']))), 200)",
       "runAfter": {
         "Compose_Raw_Plain_Text": [
           "Succeeded"
@@ -249,10 +421,10 @@
       "type": "Query",
       "inputs": {
         "from": "@parameters('operationalContext')?['playbooks']",
-        "where": "@or(contains(toLower(outputs('Compose_Raw_Plain_Text')), toLower(coalesce(item()?['matchTerms']?[0], '__no_match__'))), contains(toLower(outputs('Compose_Raw_Plain_Text')), toLower(coalesce(item()?['matchTerms']?[1], '__no_match__'))), contains(toLower(outputs('Compose_Raw_Plain_Text')), toLower(coalesce(item()?['matchTerms']?[2], '__no_match__'))), contains(toLower(outputs('Compose_Raw_Plain_Text')), toLower(coalesce(item()?['matchTerms']?[3], '__no_match__'))))"
+        "where": "@or(contains(outputs('Compose_Search_Text'), toLower(coalesce(item()?['matchTerms']?[0], '__no_match__'))), contains(outputs('Compose_Search_Text'), toLower(coalesce(item()?['matchTerms']?[1], '__no_match__'))), contains(outputs('Compose_Search_Text'), toLower(coalesce(item()?['matchTerms']?[2], '__no_match__'))), contains(outputs('Compose_Search_Text'), toLower(coalesce(item()?['matchTerms']?[3], '__no_match__'))))"
       },
       "runAfter": {
-        "Compose_Raw_Plain_Text": [
+        "Compose_Search_Text": [
           "Succeeded"
         ]
       }
@@ -268,7 +440,7 @@
     },
     "Compose_Title": {
       "type": "Compose",
-      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Title:')), decodeUriComponent('%0A'))))",
+      "inputs": "@trim(replace(replace(first(split(last(split(outputs('Compose_Plain_Text'), 'Title:')), 'Who/customer affected:')), decodeUriComponent('%0D'), ''), decodeUriComponent('%0A'), ' '))",
       "runAfter": {
         "Compose_Plain_Text": [
           "Succeeded"
@@ -277,7 +449,7 @@
     },
     "Compose_Who": {
       "type": "Compose",
-      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Who/customer affected:')), decodeUriComponent('%0A'))))",
+      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Who/customer affected:')), 'Impact:')))",
       "runAfter": {
         "Compose_Plain_Text": [
           "Succeeded"
@@ -286,7 +458,7 @@
     },
     "Compose_Impact": {
       "type": "Compose",
-      "inputs": "@if(outputs('Compose_Is_Structured'), trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Impact:')), decodeUriComponent('%0A')))), outputs('Compose_Raw_Plain_Text'))",
+      "inputs": "@if(outputs('Compose_Is_Structured'), trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Impact:')), 'Affected service/infrastructure:'))), outputs('Compose_Raw_Plain_Text'))",
       "runAfter": {
         "Compose_Plain_Text": [
           "Succeeded"
@@ -295,7 +467,7 @@
     },
     "Compose_Affected_Infrastructure": {
       "type": "Compose",
-      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Affected service/infrastructure:')), decodeUriComponent('%0A'))))",
+      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Affected service/infrastructure:')), 'Evidence or build/job URL:')))",
       "runAfter": {
         "Compose_Plain_Text": [
           "Succeeded"
@@ -304,7 +476,7 @@
     },
     "Compose_Evidence": {
       "type": "Compose",
-      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Evidence or build/job URL:')), decodeUriComponent('%0A'))))",
+      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Evidence or build/job URL:')), 'Requested action:')))",
       "runAfter": {
         "Compose_Plain_Text": [
           "Succeeded"
@@ -313,7 +485,7 @@
     },
     "Compose_Requested_Action": {
       "type": "Compose",
-      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Requested action:')), decodeUriComponent('%0A'))))",
+      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Requested action:')), 'Reporter:')))",
       "runAfter": {
         "Compose_Plain_Text": [
           "Succeeded"
@@ -322,7 +494,7 @@
     },
     "Compose_Reporter": {
       "type": "Compose",
-      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Reporter:')), decodeUriComponent('%0A'))))",
+      "inputs": "@trim(first(split(last(split(outputs('Compose_Plain_Text'), 'Reporter:')), 'Severity:')))",
       "runAfter": {
         "Compose_Plain_Text": [
           "Succeeded"
@@ -557,7 +729,7 @@
       "actions": {
         "Compose_IcM_Description": {
           "type": "Compose",
-          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), if(outputs('Compose_Is_Structured'), '', concat('Original Teams message:', decodeUriComponent('%0A'), outputs('Compose_Raw_Plain_Text'), decodeUriComponent('%0A%0A'))), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action'), decodeUriComponent('%0A%0A'), '---', decodeUriComponent('%0A'), 'Incident Details (4W)', decodeUriComponent('%0A'), 'Who: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'What: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'When: Teams message posted at ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Where: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A%0A'), 'Operational Context', decodeUriComponent('%0A'), 'Owning team: ', parameters('operationalContext')?['ownership']?['team'], decodeUriComponent('%0A'), 'Owning service: ', parameters('operationalContext')?['ownership']?['service'], decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation Guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation Before Resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing Info', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Operational context catalog: ', parameters('operationalContext')?['catalogVersion'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
+          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), 'Request details', decodeUriComponent('%0A'), if(outputs('Compose_Is_Structured'), concat('Who/customer affected: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence or build/job URL: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action')), outputs('Compose_Raw_Plain_Text')), if(and(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), not(empty(body('Filter_Unresolved_Html_Links')))), concat(decodeUriComponent('%0A%0A'), 'Link note: Some links could not be normalized; use the original Teams message to verify their targets.'), ''), decodeUriComponent('%0A%0A'), 'Operational context', decodeUriComponent('%0A'), 'Owning team: ', parameters('operationalContext')?['ownership']?['team'], decodeUriComponent('%0A'), 'Owning service: ', parameters('operationalContext')?['ownership']?['service'], decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation before resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing information', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Operational context catalog: ', parameters('operationalContext')?['catalogVersion'], decodeUriComponent('%0A'), 'Teams message: ', outputs('Compose_Teams_Message_Url'), decodeUriComponent('%0A'), 'Teams message posted at: ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
         },
         "Create_And_Parse_IcM": {
           "type": "Scope",
@@ -578,7 +750,7 @@
                   "Status": 1,
                   "SourceUserName": "@{outputs('Compose_Reporter')}",
                   "SourceOrigin": "Engineering Services Request Intake",
-                  "AlertSourceIncidentId": "AB12465-@{outputs('Compose_Row_Key')}",
+                  "AlertSourceIncidentId": "@{outputs('Compose_Row_Key')}",
                   "IcmServiceConnectorId": "@{parameters('icmConnectorId')}",
                   "Tags": [
                     "DDFun",
@@ -586,8 +758,7 @@
                     "DNCENG",
                     "DNCENG-Playbook",
                     "Teams-Automation-Created",
-                    "Engineering-Services-Request-Intake",
-                    "AB-12465"
+                    "Engineering-Services-Request-Intake"
                   ]
                 },
                 "headers": {
