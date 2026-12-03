@@ -51,7 +51,9 @@ Describe 'Teams-to-IcM formatting in staging' -Skip:(!$runStagingTests) {
     }
     $names = @(
       'Compose_Message', 'Compose_Teams_Message_Url', 'Initialize_Plain_Text', 'Convert_Message_Body',
-      'Compose_Raw_Plain_Text', 'Compose_Search_Text', 'Compose_Plain_Text', 'Compose_Is_Structured', 'Compose_Freeform_Title',
+      'Compose_Html_Link_Matching_Source', 'Find_Html_Link_Candidates', 'Resolve_Html_Link_Targets',
+      'Filter_Unresolved_Html_Links', 'Normalize_Html_Link_Segments', 'Compose_Raw_Plain_Text',
+      'Compose_Search_Text', 'Compose_Plain_Text', 'Compose_Is_Structured', 'Compose_Freeform_Title',
       'Filter_Matching_Playbooks', 'Compose_Selected_Playbook', 'Compose_Title', 'Compose_Who',
       'Compose_Impact', 'Compose_Affected_Infrastructure', 'Compose_Evidence', 'Compose_Requested_Action',
       'Compose_Reporter', 'Compose_Severity', 'Validate_Intake'
@@ -166,7 +168,7 @@ Describe 'Teams-to-IcM formatting in staging' -Skip:(!$runStagingTests) {
     $result = Invoke-FormattingCase 'html' $html 'https://teams.example.com/thread/1'
     $result.status | Should -Be 200
     $result.body.structured | Should -BeFalse
-    $result.body.description | Should -Match 'the build \[https://example.com/build\?one=1&two=2\]'
+    $result.body.description | Should -Match 'the build https://example.com/build\?one=1&two=2'
     ([regex]::Matches($result.body.description, 'UNIQUE_REQUEST')).Count | Should -Be 1
     $result.body.description | Should -Match "`n`nSecond paragraph\."
     $result.body.description | Should -Match 'https://teams\.example\.com/thread/1'
@@ -174,7 +176,7 @@ Describe 'Teams-to-IcM formatting in staging' -Skip:(!$runStagingTests) {
   }
 
   It 'preserves plain text containing angle brackets and entity-like text' {
-    $plain = 'Literal 2 < 5 and 7 > 3; keep &amp; unchanged.'
+    $plain = 'Literal 2 < 5 and 7 > 3; keep &amp; and [https://example.com] unchanged.'
     $result = Invoke-FormattingCase 'text' $plain
     $result.status | Should -Be 200
     $result.body.raw | Should -BeExactly $plain
@@ -186,6 +188,76 @@ Describe 'Teams-to-IcM formatting in staging' -Skip:(!$runStagingTests) {
     $result = Invoke-FormattingCase 'html' "<p>$title</p><p>Additional details.</p>"
     $result.status | Should -Be 200
     $result.body.title | Should -BeExactly $title
+  }
+
+  It 'does not leave a closing bracket attached to a real Teams link' {
+    $html = '<p>Created <a href="https://portal.microsofticm.com/imp/v5/incidents/details/873859691/summary">IcM 873859691</a> and routed it to DDFun Customer Requests.</p>'
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match 'IcM 873859691\s+https://portal\.microsofticm\.com/imp/v5/incidents/details/873859691/summary(?=\s|$)'
+    $result.body.raw | Should -Not -Match 'summary\]'
+  }
+
+  It 'preserves ordinary brackets while normalizing multiple converted links' {
+    $html = '<p>Keep [work item 123]. <a href="https://example.com/first">First</a> and <a href="http://example.org/second">second</a>. Keep [notes].</p>'
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match '\[work item 123\]'
+    $result.body.raw | Should -Match '\[notes\]'
+    $result.body.raw | Should -Match 'https://example\.com/first(?=\s|$)'
+    $result.body.raw | Should -Match 'http://example\.org/second(?=\s|$)'
+    $result.body.raw | Should -Not -Match '\[https?://'
+  }
+
+  It 'preserves encoded URL characters and unmatched literal brackets' {
+    $html = '<p>Keep [unfinished. <a href="https://example.com/api?filter%5B%5D=ready">Search</a> after [notes].</p>'
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match '\[unfinished\.'
+    $result.body.raw | Should -Match 'https://example\.com/api\?filter%5B%5D=ready(?=\s|$)'
+    $result.body.raw | Should -Match '\[notes\]'
+  }
+
+  It 'preserves literal brackets within converted link targets' {
+    $html = '<p><a href="https://example.com/a[1]">Path</a>, <a href="http://[2001:db8::1]/hello">IPv6</a>, and <a href="https://example.com/x]y">Query</a>.</p>'
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match 'https://example\.com/a\[1\](?=\s|$)'
+    $result.body.raw | Should -Match 'http://\[2001:db8::1\]/hello(?=\s|$)'
+    $result.body.raw | Should -Match 'https://example\.com/x\]y(?=\s|$)'
+    $result.body.raw | Should -Not -Match '\[https?://'
+  }
+
+  It 'separates adjacent bracketed notes from a converted link' {
+    $html = '<p><a href="https://example.com/a[1]">Link</a>[notes]</p>'
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match 'https://example\.com/a\[1\]\s+\[notes\]'
+  }
+
+  It 'resolves a single-quoted link with an HTML-escaped query' {
+    $html = "<p><a href='https://example.com/?tag[0]=x&amp;mode=full'>Query</a>.</p>"
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match 'https://example\.com/\?tag\[0\]=x&mode=full(?=\s|$)'
+    $result.body.description | Should -Not -Match 'Some links could not be normalized'
+  }
+
+  It 'resolves quoted targets regardless of attribute casing and spacing' {
+    $html = '<p><a HREF = "https://example.com/a[1]">Link</a>[notes]</p>'
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match 'https://example\.com/a\[1\]\s+\[notes\]'
+    $result.body.description | Should -Not -Match 'Some links could not be normalized'
+  }
+
+  It 'preserves ambiguous bracketed links and warns readers' {
+    $html = '<p><a HREF = "https://example.com/x]y">One</a> and <a href="https://example.com/x]z">Two</a>.</p>'
+    $result = Invoke-FormattingCase 'html' $html
+    $result.status | Should -Be 200
+    $result.body.raw | Should -Match '\[https://example\.com/x\]y\]'
+    $result.body.raw | Should -Match '\[https://example\.com/x\]z\]'
+    $result.body.description | Should -Match 'Some links could not be normalized'
   }
 
   It 'preserves wrapped structured fields, evidence links, and request metadata' {

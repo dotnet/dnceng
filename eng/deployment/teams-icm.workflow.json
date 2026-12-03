@@ -299,11 +299,75 @@
         ]
       }
     },
-    "Compose_Raw_Plain_Text": {
+    "Compose_Html_Link_Matching_Source": {
       "type": "Compose",
-      "inputs": "@trim(variables('PlainText'))",
+      "inputs": "@replace(string(outputs('Compose_Message')?['body']?['content']), '&amp;', '&')",
       "runAfter": {
         "Convert_Message_Body": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Find_Html_Link_Candidates": {
+      "type": "Select",
+      "inputs": {
+        "from": "@split(replace(replace(replace(variables('PlainText'), decodeUriComponent('%0D'), concat(' ', decodeUriComponent('%0D'), ' ')), decodeUriComponent('%0A'), concat(' ', decodeUriComponent('%0A'), ' ')), decodeUriComponent('%09'), concat(' ', decodeUriComponent('%09'), ' ')), ' ')",
+        "select": {
+          "text": "@item()",
+          "prefix": "@if(and(contains(item(), ']'), or(startsWith(toLower(item()), '[http://'), startsWith(toLower(item()), '[https://'))), substring(item(), 1, sub(indexOf(item(), ']'), 1)), '')"
+        }
+      },
+      "runAfter": {
+        "Compose_Html_Link_Matching_Source": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Resolve_Html_Link_Targets": {
+      "type": "Select",
+      "inputs": {
+        "from": "@body('Find_Html_Link_Candidates')",
+        "select": {
+          "text": "@item()?['text']",
+          "prefix": "@item()?['prefix']",
+          "target": "@if(empty(item()?['prefix']), '', if(equals(indexOf(item()?['text'], ']'), lastIndexOf(item()?['text'], ']')), item()?['prefix'], if(equals(length(split(toLower(outputs('Compose_Html_Link_Matching_Source')), toLower(item()?['prefix']))), 2), if(contains(outputs('Compose_Html_Link_Matching_Source'), concat('\"', item()?['prefix'])), concat(item()?['prefix'], first(split(last(split(outputs('Compose_Html_Link_Matching_Source'), concat('\"', item()?['prefix']))), '\"'))), if(contains(outputs('Compose_Html_Link_Matching_Source'), concat(decodeUriComponent('%27'), item()?['prefix'])), concat(item()?['prefix'], first(split(last(split(outputs('Compose_Html_Link_Matching_Source'), concat(decodeUriComponent('%27'), item()?['prefix']))), decodeUriComponent('%27')))), '')), '')))"
+        }
+      },
+      "runAfter": {
+        "Find_Html_Link_Candidates": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Filter_Unresolved_Html_Links": {
+      "type": "Query",
+      "inputs": {
+        "from": "@body('Resolve_Html_Link_Targets')",
+        "where": "@and(not(empty(item()?['prefix'])), not(startsWith(item()?['text'], concat('[', item()?['target'], ']'))))"
+      },
+      "runAfter": {
+        "Resolve_Html_Link_Targets": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Normalize_Html_Link_Segments": {
+      "type": "Select",
+      "inputs": {
+        "from": "@body('Resolve_Html_Link_Targets')",
+        "select": "@if(and(not(empty(item()?['target'])), startsWith(item()?['text'], concat('[', item()?['target'], ']'))), concat(item()?['target'], if(equals(length(item()?['text']), add(length(item()?['target']), 2)), '', concat(' ', substring(item()?['text'], add(length(item()?['target']), 2), sub(length(item()?['text']), add(length(item()?['target']), 2)))))), item()?['text'])"
+      },
+      "runAfter": {
+        "Filter_Unresolved_Html_Links": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Compose_Raw_Plain_Text": {
+      "type": "Compose",
+      "inputs": "@trim(if(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), replace(replace(replace(join(body('Normalize_Html_Link_Segments'), ' '), concat(' ', decodeUriComponent('%0D'), ' '), decodeUriComponent('%0D')), concat(' ', decodeUriComponent('%0A'), ' '), decodeUriComponent('%0A')), concat(' ', decodeUriComponent('%09'), ' '), decodeUriComponent('%09')), variables('PlainText')))",
+      "runAfter": {
+        "Normalize_Html_Link_Segments": [
           "Succeeded"
         ]
       }
@@ -665,7 +729,7 @@
       "actions": {
         "Compose_IcM_Description": {
           "type": "Compose",
-          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), 'Request details', decodeUriComponent('%0A'), if(outputs('Compose_Is_Structured'), concat('Who/customer affected: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence or build/job URL: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action')), outputs('Compose_Raw_Plain_Text')), decodeUriComponent('%0A%0A'), 'Operational context', decodeUriComponent('%0A'), 'Owning team: ', parameters('operationalContext')?['ownership']?['team'], decodeUriComponent('%0A'), 'Owning service: ', parameters('operationalContext')?['ownership']?['service'], decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation before resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing information', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Operational context catalog: ', parameters('operationalContext')?['catalogVersion'], decodeUriComponent('%0A'), 'Teams message: ', outputs('Compose_Teams_Message_Url'), decodeUriComponent('%0A'), 'Teams message posted at: ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
+          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), 'Request details', decodeUriComponent('%0A'), if(outputs('Compose_Is_Structured'), concat('Who/customer affected: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence or build/job URL: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action')), outputs('Compose_Raw_Plain_Text')), if(and(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), not(empty(body('Filter_Unresolved_Html_Links')))), concat(decodeUriComponent('%0A%0A'), 'Link note: Some links could not be normalized; use the original Teams message to verify their targets.'), ''), decodeUriComponent('%0A%0A'), 'Operational context', decodeUriComponent('%0A'), 'Owning team: ', parameters('operationalContext')?['ownership']?['team'], decodeUriComponent('%0A'), 'Owning service: ', parameters('operationalContext')?['ownership']?['service'], decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation before resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing information', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Operational context catalog: ', parameters('operationalContext')?['catalogVersion'], decodeUriComponent('%0A'), 'Teams message: ', outputs('Compose_Teams_Message_Url'), decodeUriComponent('%0A'), 'Teams message posted at: ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
         },
         "Create_And_Parse_IcM": {
           "type": "Scope",

@@ -34,10 +34,17 @@ Severity: 3 or 4
 
 Teams HTML is converted to plain text by the Microsoft Content Conversion managed connector
 (Preview). The conversion retains link targets and wraps long lines at 80 characters; structured
-fields are parsed by their labels rather than by individual lines. Plain-text messages bypass
-conversion. Line breaks in converted HTML are normalized for playbook and severity matching while
-the description retains them. The connector does not require credentials, but incident creation
-depends on its availability for HTML messages.
+fields are parsed by their labels rather than by individual lines. Brackets around HTTP(S) URLs in
+converted HTML are removed so they are not included in IcM's auto-linked URLs. Ambiguous links
+are retained unchanged, with a note to consult the original Teams message. Plain-text messages
+bypass conversion. Line breaks in converted HTML are normalized for playbook and severity matching
+while the description retains them. The connector does not require credentials, but incident
+creation depends on its availability for HTML messages.
+
+For a converted URL token with multiple closing brackets, normalization requires a unique URL
+prefix in the original HTML and a quoted target that matches the converted text. Otherwise, the
+converter output is left intact and the incident description directs readers to verify the link
+in Teams.
 
 ## Architecture
 
