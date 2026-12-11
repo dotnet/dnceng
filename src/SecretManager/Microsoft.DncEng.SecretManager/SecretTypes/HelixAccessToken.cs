@@ -9,18 +9,17 @@ namespace Microsoft.DncEng.SecretManager.SecretTypes;
 [Name("helix-access-token")]
 public class HelixAccessToken : GenericAccessToken
 {
-    protected override string HelpMessage => "Please login to https://{0}/Account/Tokens using your GitHub account and create a new token.";
+    protected override string HelpMessage => "Please login to https://{0}/Account/Tokens using your GitHub account and create a new token.\nCreate the token after starting this command; do not reuse an existing token. Its expiration is estimated using a 90-day lifetime.";
     protected override string TokenName => "Helix Access Token";
     protected override string TokenFormatDescription => "in the form dnp2.<nonnegative Int32 token ID>.<84-character Helix HIS-v2 secret>, or legacy base64url with at least 24 characters";
-    protected override bool HasExpiration => false;
+    protected override bool HasExpiration => true;
+    protected override TimeSpan? TokenLifetime => TimeSpan.FromDays(90);
 
     protected override IEnumerable<KeyValuePair<string, string>> EnvironmentToHost => new[]
     {
         new KeyValuePair<string, string>( "production", "helix.dot.net" ),
         new KeyValuePair<string, string>( "staging", "helix.int-dot.net" )
     };
-
-    protected override string ExpirationFormatDescription => throw new NotImplementedException();
 
     public HelixAccessToken(ISystemClock clock, IConsole console) : base(clock, console)
     {
@@ -47,6 +46,6 @@ public class HelixAccessToken : GenericAccessToken
 
     protected override bool TryParseExpirationDate(string value, out DateTime parsedValue)
     {
-        throw new NotImplementedException();
+        throw new NotSupportedException("Helix access token expiration is estimated, not entered.");
     }
 }

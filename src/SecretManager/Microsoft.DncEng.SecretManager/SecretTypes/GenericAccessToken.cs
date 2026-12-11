@@ -22,6 +22,7 @@ public abstract class GenericAccessToken : SecretType<GenericAccessToken.Paramet
     protected abstract string TokenFormatDescription { get; }
     protected abstract IEnumerable<KeyValuePair<string, string>> EnvironmentToHost { get; }
     protected virtual string ExpirationFormatDescription { get { return string.Empty; } }
+    protected virtual TimeSpan? TokenLifetime => null;
     protected virtual TimeSpan RotateBeforeExpiration { get { return TimeSpan.FromDays(-15); } }
 
     public GenericAccessToken(ISystemClock clock, IConsole console)
@@ -37,6 +38,8 @@ public abstract class GenericAccessToken : SecretType<GenericAccessToken.Paramet
             throw new HumanInterventionRequiredException($"User intervention required for creation or rotation of a {TokenName}.");
         }
 
+        // Capture the start time before the operator creates and enters a new token.
+        DateTimeOffset rotationStartedOn = Clock.UtcNow;
         var mapHelpEnvironmentToHost = new Dictionary<string, string>(EnvironmentToHost, StringComparer.OrdinalIgnoreCase);
         string helpUrl;
         if (parameters == null)
@@ -58,9 +61,16 @@ public abstract class GenericAccessToken : SecretType<GenericAccessToken.Paramet
 
         if (HasExpiration)
         {
-            expiresOn = await Console.PromptAndValidateAsync($"{TokenName} expiration",
-                $"{TokenName} expiration must be {ExpirationFormatDescription}.",
-                (ConsoleExtension.TryParse<DateTime>)TryParseExpirationDate);
+            if (TokenLifetime is TimeSpan lifetime)
+            {
+                expiresOn = rotationStartedOn.Add(lifetime);
+            }
+            else
+            {
+                expiresOn = await Console.PromptAndValidateAsync($"{TokenName} expiration",
+                    $"{TokenName} expiration must be {ExpirationFormatDescription}.",
+                    (ConsoleExtension.TryParse<DateTime>)TryParseExpirationDate);
+            }
 
             var calculatedNextRotationOn = expiresOn.Add(RotateBeforeExpiration);
             if (calculatedNextRotationOn < nextRotationOn)
