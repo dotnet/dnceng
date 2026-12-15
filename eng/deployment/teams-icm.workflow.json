@@ -753,7 +753,6 @@
                   "AlertSourceIncidentId": "@{outputs('Compose_Row_Key')}",
                   "IcmServiceConnectorId": "@{parameters('icmConnectorId')}",
                   "Tags": [
-                    "DDFun",
                     ".NET",
                     "DNCENG",
                     "DNCENG-Playbook",
@@ -830,7 +829,7 @@
           "type": "ApiConnection",
           "inputs": {
             "body": {
-              "messageBody": "<p>Created <a href=\"https://portal.microsofticm.com/imp/v5/incidents/details/@{outputs('Compose_Incident_Id')}/summary\">IcM @{outputs('Compose_Incident_Id')}</a> and routed it to DDFun Customer Requests.</p>",
+              "messageBody": "<p>Created <a href=\"https://portal.microsofticm.com/imp/v5/incidents/details/@{outputs('Compose_Incident_Id')}/summary\">IcM @{outputs('Compose_Incident_Id')}</a> and routed it to .NET Eng Services Platform.</p>",
               "parentMessageId": "@{outputs('Compose_Message')?['id']}",
               "recipient": {
                 "groupId": "@{parameters('teamId')}",
