@@ -1,8 +1,8 @@
 {
-  "catalogVersion": "2026-09-24",
+  "catalogVersion": "2026-12-15",
   "ownership": {
-    "team": "DDFun Customer Requests",
-    "service": "DDFun Services Management"
+    "team": ".NET Eng Services Platform",
+    "service": ".NET Release Infrastructure"
   },
   "intakeRunbook": {
     "name": "Creating IcM incidents for DDFun customer requests",

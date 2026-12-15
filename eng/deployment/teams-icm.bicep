@@ -31,11 +31,11 @@ param icmProviderEndpoint string = 'https://icmprovideraf.azurewebsites.net/api/
 @description('Entra audience used to call the ICM Provider.')
 param icmProviderAudience string = 'api://c12184db-8443-4228-8236-39f60fb104d7'
 
-@description('DDFun ICM service connector ID.')
-param icmConnectorId string = '9bfe0f4f-4dcf-4033-94a3-f463e90baf04'
+@description('ICM service connector ID for the .NET Eng Services Platform team.')
+param icmConnectorId string = '8cddb144-a70a-47a7-8e12-3f49ec0d525e'
 
-@description('Routing rule on the DDFun connector. This is not the display name.')
-param icmRoutingRuleId string = 'DDFUNCustomerRequests'
+@description('Routing rule for the .NET Eng Services Platform team. This is not the display name.')
+param icmRoutingRuleId string = 'PlatformIcmFireForget'
 
 @allowed([
   3

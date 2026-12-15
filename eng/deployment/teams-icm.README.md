@@ -5,15 +5,18 @@ in the `.NET Core Eng Services Partners` Team. It creates disabled-by-default Co
 Apps, a Microsoft Teams connection placeholder, durable Azure Table state, managed identities,
 Log Analytics diagnostics, and failed-run alerts.
 
-The target channel is `Eng Services Requests`:
+The target channel is `Eng Services Requests`. New incidents are created through the dedicated
+`.NET Eng Services Platform` connector under `.NET Release Infrastructure`:
 
 | Setting | Value |
 | --- | --- |
 | Team ID | `4d73664c-9f2f-450d-82a5-c2f02756606d` |
 | Channel ID | `19:bfc7969db4c445e095a803be203569c1@thread.skype` |
 | Default severity | Sev3 |
-| IcM connector | `9bfe0f4f-4dcf-4033-94a3-f463e90baf04` |
-| IcM routing rule | `DDFUNCustomerRequests` |
+| IcM service | `.NET Release Infrastructure` (31498) |
+| IcM team | `.NET Eng Services Platform` (159084) |
+| IcM connector | `8cddb144-a70a-47a7-8e12-3f49ec0d525e` |
+| IcM routing rule | `PlatformIcmFireForget` |
 | Teams identity | `dnceng-req-intake@microsoft.onmicrosoft.com` |
 | Credential vault | `HelixKV` |
 
@@ -57,8 +60,8 @@ in Teams.
   -> dnceng-teams-icm
        - reserves the message ID in Azure Table Storage
        - extracts structured or free-form intake
-       - adds versioned DDFun operational context
-       - creates the fixed-route DDFun IcM
+       - adds versioned Eng Services operational context
+       - creates the fixed-route .NET Eng Services Platform IcM
        - replies in the originating Teams thread
 1-minute recurrence
   -> dnceng-teams-icm-latency-monitor
@@ -253,7 +256,7 @@ During the attended rollout:
 1. Enable the connector, processor, and latency-monitor workflows through a Bicep deployment with
    `workflowEnabled=true`.
 2. Post one clearly labeled controlled root-thread request.
-3. Confirm one correctly routed DDFun IcM, one thread reply, and `ReplyPosted` state.
+3. Confirm one correctly routed .NET Eng Services Platform IcM, one thread reply, and `ReplyPosted` state.
 4. Confirm a reply does not create an IcM and replaying the root does not create another IcM.
 5. Confirm the two-minute incomplete-thread alert objective and failed-run alert delivery.
 6. Resolve the controlled incident and keep the channel marked pre-launch until every Phase 2 gate
