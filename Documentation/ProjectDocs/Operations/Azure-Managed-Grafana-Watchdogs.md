@@ -113,21 +113,22 @@ Incident routing requires:
 - `icmConnectionId`: GUID of the Azure Monitor Incident Action connection configured in IcM.
 - `icmConnectionName`: name of that connection.
 - `icmRoutingId`: routing ID with a verified matching rule on that connection.
-- `grafanaWorkspaceNameProduction`, `grafanaWorkspaceNameStaging`, and
-  `grafanaWorkspaceNameWorkflow`: existing workspace resource names.
 
-The workspace names are always required so the same template can be promoted without changing its
-environment mapping. Use `targetEnvironment` to select `production`, `staging`, `workflow`, or
-`all`. A staging-only validation must set `targetEnvironment=staging`; the template then grants
-Grafana Viewer only on the staging workspace. The constrained parameter prevents an empty selection.
+The existing workspace names (`grafanaWorkspaceNameProduction`, `grafanaWorkspaceNameStaging`,
+and `grafanaWorkspaceNameWorkflow`) are always required so the same template can be promoted
+without changing its environment mapping. Use `targetEnvironment` to select `production`,
+`staging`, `workflow`, or `all`. A staging-only validation must set `targetEnvironment=staging`;
+the template then grants Grafana Viewer only on the staging workspace.
 
 Set `deployIncidentRouting=false` while validating the Function, authenticated probes, and telemetry
 before the IcM connector is enabled. This omits the Action Group and both scheduled-query rules.
 It does not validate alerting or incident delivery; those remain gated on the approved connector.
-Use a fresh staging-specific `baseName`. Azure Resource Manager deployments are incremental, so
-turning a probe or routing flag off does not delete resources or role assignments created by an
-earlier deployment. Follow the rollback procedure to remove a previous deployment before changing
-its scope.
+Use a staging-specific `baseName` for a new instance. When upgrading an existing probe-only
+staging instance, reuse its `baseName` and staging-only parameters. Before changing the runtime,
+confirm that the existing working package and runtime configuration are available for rollback.
+Azure Resource Manager deployments are incremental: turning off a probe or routing flag does not
+delete resources or role assignments created by an earlier deployment. Follow the rollback
+procedure to remove a previous deployment before changing its scope.
 
 The template must be deployed to the resource group containing those workspaces. It creates
 dedicated Log Analytics and Application Insights resources, a Linux Flex Consumption Function with
@@ -145,7 +146,7 @@ Publish the Function package, deploy the Bicep template with approved environmen
 parameters, and deploy the package to the resulting Function app:
 
 ```powershell
-dotnet publish src\GrafanaWatchdog\Microsoft.DncEng.GrafanaWatchdog -c Release -o publish
+dotnet publish src\GrafanaWatchdog\Microsoft.DncEng.GrafanaWatchdog -c Release -r linux-x64 --self-contained false -o publish
 Compress-Archive -Path publish\* -DestinationPath grafana-watchdog.zip
 
 $deployment = az deployment group create `
@@ -158,6 +159,7 @@ $deployment = az deployment group create `
                grafanaWorkspaceNameWorkflow="<workflow workspace name>" `
                targetEnvironment="staging" `
                deployIncidentRouting=false `
+               enableAlerts=false `
   | ConvertFrom-Json
 
 $functionAppName = $deployment.properties.outputs.functionAppName.value

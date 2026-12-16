@@ -1,21 +1,13 @@
 // Standalone infrastructure for an authenticated Azure Managed Grafana watchdog.
 //
-// This template is intentionally NOT referenced from azure-pipelines.yml, deploy-managed-grafana.yml,
-// or any other deployment template in this repo. It must be deployed manually (or from a dedicated
-// pipeline added later) once the IcM connection and routing values are approved. See:
+// This template is intentionally not referenced from any deployment pipeline. For probe-only
+// staging validation, set targetEnvironment=staging and deployIncidentRouting=false.
+// Enabling incident routing requires approved IcM connection and routing values. See:
 //   Documentation/ProjectDocs/Operations/Azure-Managed-Grafana-Watchdogs.md
 //
 // Deploy this template to the same resource group as the existing Grafana workspaces because it
 // looks them up as `existing` resources to read their auto-generated endpoints and to grant the
-// watchdog's managed identity Grafana Viewer access on each of them.
-//
-// Example deployment (do not run until the IcM connection parameters are known):
-//   az deployment group create \
-//     --resource-group <resource group containing the Grafana workspaces> \
-//     --template-file eng/deployment/grafana-watchdog.bicep \
-//     --parameters icmConnectionId=<IcM connection GUID> \
-//                  icmConnectionName=<IcM connection name> \
-//                  icmRoutingId=<IcM routing ID>
+// watchdog's managed identity Grafana Viewer access on each selected workspace.
 
 @description('''
 GUID of the Azure Monitor Incident Action connection configured in IcM. This is service-specific and
