@@ -5,15 +5,18 @@ in the `.NET Core Eng Services Partners` Team. It creates disabled-by-default Co
 Apps, a Microsoft Teams connection placeholder, durable Azure Table state, managed identities,
 Log Analytics diagnostics, and failed-run alerts.
 
-The target channel is `Eng Services Requests`:
+The target channel is `Eng Services Requests`. New incidents are created through the dedicated
+`.NET Eng Services Platform` connector under `.NET Release Infrastructure`:
 
 | Setting | Value |
 | --- | --- |
 | Team ID | `4d73664c-9f2f-450d-82a5-c2f02756606d` |
 | Channel ID | `19:bfc7969db4c445e095a803be203569c1@thread.skype` |
 | Default severity | Sev3 |
-| IcM connector | `9bfe0f4f-4dcf-4033-94a3-f463e90baf04` |
-| IcM routing rule | `DDFUNCustomerRequests` |
+| IcM service | `.NET Release Infrastructure` (31498) |
+| IcM team | `.NET Eng Services Platform` (159084) |
+| IcM connector | `8cddb144-a70a-47a7-8e12-3f49ec0d525e` |
+| IcM routing rule | `PlatformIcmFireForget` |
 | Teams identity | `dnceng-req-intake@microsoft.onmicrosoft.com` |
 | Credential vault | `HelixKV` |
 
@@ -32,6 +35,20 @@ Reporter:
 Severity: 3 or 4
 ```
 
+Teams HTML is converted to plain text by the Microsoft Content Conversion managed connector
+(Preview). The conversion retains link targets and wraps long lines at 80 characters; structured
+fields are parsed by their labels rather than by individual lines. Brackets around HTTP(S) URLs in
+converted HTML are removed so they are not included in IcM's auto-linked URLs. Ambiguous links
+are retained unchanged, with a note to consult the original Teams message. Plain-text messages
+bypass conversion. Line breaks in converted HTML are normalized for playbook and severity matching
+while the description retains them. The connector does not require credentials, but incident
+creation depends on its availability for HTML messages.
+
+For a converted URL token with multiple closing brackets, normalization requires a unique URL
+prefix in the original HTML and a quoted target that matches the converted text. Otherwise, the
+converter output is left intact and the incident description directs readers to verify the link
+in Teams.
+
 ## Architecture
 
 ```text
@@ -43,8 +60,8 @@ Severity: 3 or 4
   -> dnceng-teams-icm
        - reserves the message ID in Azure Table Storage
        - extracts structured or free-form intake
-       - adds versioned DDFun operational context
-       - creates the fixed-route DDFun IcM
+       - adds versioned Eng Services operational context
+       - creates the fixed-route .NET Eng Services Platform IcM
        - replies in the originating Teams thread
 1-minute recurrence
   -> dnceng-teams-icm-latency-monitor
@@ -56,8 +73,10 @@ Severity: 3 or 4
 
 The processor stores `Processing`, `Created`, `ReplyPosted`, and `Failed` states in the
 `TeamsIcmIntake` table, including the root message creation time used by the latency monitor.
-Duplicate deliveries are safe because the message ID is reserved before IcM creation and is also
-used in the provider's deterministic source ID.
+Duplicate deliveries are safe because the sanitized message ID, prefixed with `dnceng-teams-`, is
+reserved before IcM creation and is also used as the provider's deterministic source ID. This
+prefix changes both keys: a retry of a message processed with an older key may create a duplicate
+incident.
 
 If 1,000 messages fall inside one polling window, the adapter fails without advancing its
 watermark. This surfaces the backlog through failed-run monitoring instead of silently skipping
@@ -106,10 +125,17 @@ dotnet secret-manager synchronize `
 Use the password produced by CoreIdentity. Never place it in source control, deployment
 parameters, workflow configuration, or pipeline variables.
 
-## Validate and deploy disabled
+## Initial provisioning: validate and deploy disabled
+
+Provision new infrastructure disabled until the identity and provider gates are complete.
+The normal production rollout described below updates the existing service and enables the
+workflows by default; do not use it to bypass initial enablement gates.
 
 ```powershell
 az bicep build --file eng/deployment/teams-icm.bicep
+
+$deploymentContentHash = & eng/deployment/Get-TeamsIcmDeploymentFingerprint.ps1
+$sourceVersion = git rev-parse HEAD
 
 az group create `
   --subscription a4fc5514-21a9-4296-bfaf-5c7ee7fa35d1 `
@@ -120,14 +146,85 @@ az deployment group what-if `
   --subscription a4fc5514-21a9-4296-bfaf-5c7ee7fa35d1 `
   --resource-group dnceng-teams-icm-production `
   --template-file eng/deployment/teams-icm.bicep `
-  --parameters alertEmail=<rollout-owner-email> workflowEnabled=false
+  --parameters `
+    alertEmail=<rollout-owner-email> `
+    workflowEnabled=false `
+    deploymentContentHash=$deploymentContentHash `
+    sourceVersion=$sourceVersion
 
 az deployment group create `
   --subscription a4fc5514-21a9-4296-bfaf-5c7ee7fa35d1 `
   --resource-group dnceng-teams-icm-production `
   --template-file eng/deployment/teams-icm.bicep `
-  --parameters alertEmail=<rollout-owner-email> workflowEnabled=false
+  --parameters `
+    alertEmail=<rollout-owner-email> `
+    workflowEnabled=false `
+    deploymentContentHash=$deploymentContentHash `
+    sourceVersion=$sourceVersion
 ```
+
+## Normal production rollouts
+
+Teams-to-IcM updates, including the operational-context catalog, are part of the normal
+production rollout and its existing approval. No Teams-to-IcM parameter overrides or separately
+queued run are required. The pipeline computes the same fingerprint and compares it with the
+`DeploymentContentHash` tag on all three workflows. It deploys when the fingerprint or expected
+workflow state differs and skips the deployment when both already match. These stages are
+included only for the production branch, not the main-branch staging deployment.
+
+`deployTeamsIcm` and `teamsIcmWorkflowEnabledAfterDeployment` both default to `true`: routine
+rollouts apply changes and re-enable the workflows after disabled-state validation. For an
+exceptional rollout, explicitly set `deployTeamsIcm=false` to skip Teams-to-IcM deployment, or
+`teamsIcmWorkflowEnabledAfterDeployment=false` to target disabled workflows. The pipeline
+preserves the existing Azure Monitor alert recipient unless `teamsIcmAlertEmail` is provided.
+`forceTeamsIcmDeploy` remains `false` by default; set it to `true` only when the same content and
+workflow state must be redeployed.
+
+The rollout stage runs after the standard service and Grafana deployments. It runs a production
+`what-if`, rejects changes outside the Teams-to-IcM resource allow-list, deploys all workflows
+disabled, and verifies the deployment fingerprint, managed identities, Teams connection, storage
+account, and table before optionally enabling the workflows. This creates an intentional processing
+pause during a content rollout. When enablement is requested, the pipeline waits for a successful
+post-enable run from both scheduled workflows. The request-triggered processor and durable
+watermark require a controlled root-thread request plus Azure Table data-plane access for
+end-to-end acceptance; routine rollouts do not generate a production request or test incident.
+The release job consumes the
+`TeamsIcmDeployment` artifact produced by the build, so the deployed files are the exact files
+validated and built from that source revision.
+
+### Validate the health check without deploying
+
+Run the focused Pester 5 regression tests on Windows:
+
+```powershell
+Invoke-Pester eng/deployment/tests/TeamsIcmHealthCheck.Tests.ps1 -Output Detailed
+```
+
+The tests execute the health-check code extracted from the deployment template, exercise the
+Windows `.cmd` argument boundary, and cover fresh successful runs, stale or failed runs, request
+errors, and timeouts. They do not require Azure access or change any resources.
+
+To check the live run-history request using an existing Azure CLI login, run this read-only
+command for each scheduled workflow:
+
+```powershell
+$workflowResourceId = '/subscriptions/a4fc5514-21a9-4296-bfaf-5c7ee7fa35d1' +
+  '/resourceGroups/dnceng-teams-icm-production/providers/Microsoft.Logic/workflows/' +
+  'dnceng-teams-icm-connector' # Also check dnceng-teams-icm-latency-monitor.
+az rest --method get `
+  --url "https://management.azure.com$workflowResourceId/runs?api-version=2016-06-01" `
+  --url-parameters '$top=20' `
+  --output json
+```
+
+Keep `$top` in `--url-parameters`: an ampersand in an unquoted URL can be interpreted by
+Windows `az.cmd` as a command separator. These checks do not enable workflows or submit an
+intake request and do not replace end-to-end acceptance.
+
+The `Dotnet Engineering services` WIF service connection uses application
+`fc1eb341-aea4-4a11-8f80-d14b8775b2ba`. Its inherited assignment on the target subscription
+resolves to `Owner`, which supplies both resource deployment and role-assignment permissions. The
+pipeline verifies that effective permission before changing production.
 
 Production Grafana rules for the connector, processor, and latency monitor route through the
 existing `amg-icm-ddfun-customer-requests` contact point. The Azure Monitor alerts continue to
@@ -159,7 +256,7 @@ During the attended rollout:
 1. Enable the connector, processor, and latency-monitor workflows through a Bicep deployment with
    `workflowEnabled=true`.
 2. Post one clearly labeled controlled root-thread request.
-3. Confirm one correctly routed DDFun IcM, one thread reply, and `ReplyPosted` state.
+3. Confirm one correctly routed .NET Eng Services Platform IcM, one thread reply, and `ReplyPosted` state.
 4. Confirm a reply does not create an IcM and replaying the root does not create another IcM.
 5. Confirm the two-minute incomplete-thread alert objective and failed-run alert delivery.
 6. Resolve the controlled incident and keep the channel marked pre-launch until every Phase 2 gate

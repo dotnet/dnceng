@@ -11,7 +11,7 @@ In these instances, we still want to have issues, and we still want to link them
 
 * WorkItems should be opened in the [internal Azure DevOps project](https://dev.azure.com/dnceng/internal/_workitems/)
 * When creating a new work item, create the work item as a [task](https://dev.azure.com/dnceng/internal/_workitems/create/Task)
-* Set Area to internal\Dotnet-Core-Engineering
+* Set Area to internal\.NET Engineering Services
 * Give it a meaningful title and description
 * Update the GitHub Friendly Title and GitHub Friendly Description with information that can be shared on GitHub (in the public).
 * Add a link to the GitHub epic in the Epic Issue field.

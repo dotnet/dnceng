@@ -103,6 +103,8 @@ This step runs the `synchronize` command. This compares every secret specified i
 ## Rotating Secrets On-Demand
 Secrets can be rotated on-demand with the synchronize command. Just pass `--force` to rotate all secrets in the manifest, or `--force-secret=<secretName>` one or more times to rotate a specific secret or secrets.
 
+For `helix-access-token`, create a new token after starting the command; do not reuse an existing token. Secret Manager assumes a 90-day Helix token lifetime and stores a conservative expiration estimate based on when rotation started, not the actual Helix expiration. It schedules the next rotation 15 days before that estimate. When using Azure Key Vault, the estimate is written as the secret's expiration. This applies when a token is rotated; existing secrets retain their current schedule until updated. Rotation still requires an operator, and the lifetime assumption must be updated if Helix's configuration changes.
+
 ## Examples
 These must be run in a context that can resolve the .net cli tool secret-manager, any repo that is onboarded to secret manager will have this set up. The tool can also be installed globally if that is prefered.
 
@@ -195,7 +197,7 @@ New secrets can be created by adding new entries to the manifest file, then runn
 
 ## Secret Stores
 
-Each secret manifest file specifies a single `storageLocation` field that determines where the secrets are stored. There are two valid options.
+Each secret manifest file specifies a single `storageLocation` field that determines where the secrets are stored.
 
 ### Azure Key Vault
 
@@ -207,19 +209,6 @@ Each secret manifest file specifies a single `storageLocation` field that determ
 ```
 
 This is the most common option, and is used to store secrets in an Azure Key Vault.
-
-### Azure DevOps Service Connections
-
-```yaml
-      type: azure-devops-project
-      parameters:
-        organization: <Name of the Azure DevOps Organization>
-        project: <Name of the Azure DevOps Project>
-```
-
-This location represents service connections in an Azure DevOps instance. This is designed to support strictly support connections that require Azure DevOps PATs (secret type `azure-devops-access-token`) to operate (all other service connections should be using SFI-compliant patterns).
-
-Note that it is not possible to read secrets generated for this storage location.
 
 ## Secret Types
 Each secret in the manifest has a specified type, and these types determine what parameters are required, and what ends up in the secret store. Some secret types require human interaction to generate and/or rotate. For such secrets the tool will prompt the user or fail if in a build context. Some secret types also produce multiple values. These values are all stored with additional suffixes in the secret store. Each type is documented below.
@@ -352,6 +341,12 @@ parameters:
 ```
 
 ### Helix Access Token
+Accepts `dnp2.<token ID>.<secret>` tokens, where the ID is a nonnegative Int32 in
+decimal and the secret is an 84-character, short-form Helix HIS-v2 key with the
+`dnhp` provider signature. Legacy base64url tokens of at least 24 characters
+remain supported. Validation checks the format only, not the checksum or whether
+the token is authorized by Helix.
+
 ```yaml
 type: helix-access-token
 parameters:
@@ -392,32 +387,3 @@ Recommended update steps for each account are:
 - Run 'dotnet secret-manager synchronize --force-secret={parameters.AccountName} {vault.yaml}' to update the key vault with the
   new password. 
   Example: For dn-bot domain account, params will be dn-bot-account-redmond and helixkv.yaml respectively.
-
-
-### Azure DevOps Access Token
-```yaml
-type: azure-devops-access-token
-parameters:
-  organizations: space separate list of organizations
-  scopes: space separated list of scopes in the format accepted by pat-generator
-  domainAccountName: name of domain account
-  domainAccountSecret: secret reference to a domain-account
-```
-
-### Service Connection
-This type represents a PAT-backed service endpoint in Azure DevOps. It is expected to use with the `azure-devops-service-endpoint` storage location.
-
-```yaml
-  dnceng-dotnet8:
-    type: azure-devops-service-endpoint
-    parameters:
-      authorization:
-        type: azure-devops-access-token
-        parameters:
-          domainAccountName: dn-bot
-          domainAccountSecret:
-            location: helixkv
-            name: dn-bot-account-redmond
-          organizations: dnceng
-          scopes: package-rw
-```

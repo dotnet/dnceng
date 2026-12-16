@@ -10,6 +10,12 @@ param teamsConnectionName string = 'dnceng-teams-icm-teams'
 @description('Whether the workflow is enabled. Keep false until the Teams connection and ICM Provider allowlist are ready.')
 param workflowEnabled bool = false
 
+@description('SHA-256 fingerprint of the source files that define this deployment.')
+param deploymentContentHash string
+
+@description('Source commit deployed by the rollout pipeline.')
+param sourceVersion string
+
 @description('Email address that receives failed-run alerts.')
 param alertEmail string
 
@@ -25,11 +31,11 @@ param icmProviderEndpoint string = 'https://icmprovideraf.azurewebsites.net/api/
 @description('Entra audience used to call the ICM Provider.')
 param icmProviderAudience string = 'api://c12184db-8443-4228-8236-39f60fb104d7'
 
-@description('DDFun ICM service connector ID.')
-param icmConnectorId string = '9bfe0f4f-4dcf-4033-94a3-f463e90baf04'
+@description('ICM service connector ID for the .NET Eng Services Platform team.')
+param icmConnectorId string = '8cddb144-a70a-47a7-8e12-3f49ec0d525e'
 
-@description('Routing rule on the DDFun connector. This is not the display name.')
-param icmRoutingRuleId string = 'DDFUNCustomerRequests'
+@description('Routing rule for the .NET Eng Services Platform team. This is not the display name.')
+param icmRoutingRuleId string = 'PlatformIcmFireForget'
 
 @allowed([
   3
@@ -45,6 +51,11 @@ var teamsManagedApiId = subscriptionResourceId(
   'Microsoft.Web/locations/managedApis',
   location,
   'teams'
+)
+var conversionManagedApiId = subscriptionResourceId(
+  'Microsoft.Web/locations/managedApis',
+  location,
+  'conversionservice'
 )
 var storageTableDataContributorRoleId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
 var workflowDefinition = loadJsonContent('teams-icm.workflow.json')
@@ -105,6 +116,22 @@ resource teamsConnection 'Microsoft.Web/connections@2016-06-01' = {
   }
 }
 
+resource conversionConnection 'Microsoft.Web/connections@2016-06-01' = {
+  name: '${resourcePrefix}-conversion'
+  location: location
+  tags: {
+    Environment: 'Production'
+    Purpose: 'Teams message HTML to text conversion'
+    Service: 'DncEng'
+  }
+  properties: {
+    api: {
+      id: conversionManagedApiId
+    }
+    displayName: '${resourcePrefix}-conversion'
+  }
+}
+
 resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
   name: logicAppName
   location: location
@@ -113,6 +140,8 @@ resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
     Purpose: 'Teams to IcM message processor'
     Service: 'DncEng'
     WorkItem: '12465'
+    DeploymentContentHash: deploymentContentHash
+    SourceVersion: sourceVersion
   }
   identity: {
     type: 'SystemAssigned'
@@ -127,6 +156,11 @@ resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
             connectionId: teamsConnection.id
             connectionName: teamsConnection.name
             id: teamsManagedApiId
+          }
+          conversionservice: {
+            connectionId: conversionConnection.id
+            connectionName: conversionConnection.name
+            id: conversionManagedApiId
           }
         }
       }
@@ -172,6 +206,8 @@ resource connectorAdapter 'Microsoft.Logic/workflows@2019-05-01' = {
     Purpose: 'Short-interval Teams channel polling'
     Service: 'DncEng'
     WorkItem: '12465'
+    DeploymentContentHash: deploymentContentHash
+    SourceVersion: sourceVersion
   }
   identity: {
     type: 'SystemAssigned'
@@ -216,6 +252,8 @@ resource latencyMonitor 'Microsoft.Logic/workflows@2019-05-01' = {
     Purpose: 'Teams to IcM two-minute reply latency monitoring'
     Service: 'DncEng'
     WorkItem: '12751'
+    DeploymentContentHash: deploymentContentHash
+    SourceVersion: sourceVersion
   }
   identity: {
     type: 'SystemAssigned'
@@ -514,3 +552,5 @@ output storageAccountName string = storageAccount.name
 output storageTableName string = intakeTable.name
 output teamsConnectionId string = teamsConnection.id
 output workflowEnabled bool = workflowEnabled
+output deploymentContentHash string = deploymentContentHash
+output sourceVersion string = sourceVersion
