@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using AwesomeAssertions;
 using Microsoft.DncEng.CommandLineLib;
 using Microsoft.DncEng.SecretManager.SecretTypes;
@@ -54,6 +57,36 @@ public class HelixAccessTokenTests
     public void ValidateToken_ValidatesLegacyTokens(string token, bool expected)
     {
         ValidateToken(token).Should().Be(expected);
+    }
+
+    [TestCase(0)]
+    [TestCase(2)]
+    public async Task RotateValues_SchedulesRotationBeforeEstimatedExpiration(int entryDelayHours)
+    {
+        var startedOn = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+        var now = startedOn;
+        var clock = new Mock<ISystemClock>();
+        clock.SetupGet(c => c.UtcNow).Returns(() => now);
+        var console = new Mock<IConsole>();
+        console.SetupGet(c => c.IsInteractive).Returns(true);
+        console.Setup(c => c.PromptAsync("Enter Helix Access Token: "))
+            .Returns(() =>
+            {
+                now = startedOn.AddHours(entryDelayHours);
+                return Task.FromResult($"dnp2.1.{Secret}");
+            });
+        var token = new HelixAccessToken(clock.Object, console.Object);
+
+        var values = await token.RotateValues(
+            new GenericAccessToken.Parameters { Environment = "production" },
+            null,
+            CancellationToken.None);
+
+        values.Should().ContainSingle();
+        values[0].ExpiresOn.Should().Be(startedOn.AddDays(90));
+        values[0].NextRotationOn.Should().Be(startedOn.AddDays(75));
+        console.Verify(c => c.PromptAsync("Enter Helix Access Token: "), Times.Once);
+        console.Verify(c => c.PromptAsync("Enter Helix Access Token expiration: "), Times.Never);
     }
 
     private static IEnumerable<string> InvalidVersionTwoTokens()

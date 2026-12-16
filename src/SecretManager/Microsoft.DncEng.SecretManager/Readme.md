@@ -103,6 +103,8 @@ This step runs the `synchronize` command. This compares every secret specified i
 ## Rotating Secrets On-Demand
 Secrets can be rotated on-demand with the synchronize command. Just pass `--force` to rotate all secrets in the manifest, or `--force-secret=<secretName>` one or more times to rotate a specific secret or secrets.
 
+For `helix-access-token`, create a new token after starting the command; do not reuse an existing token. Secret Manager assumes a 90-day Helix token lifetime and stores a conservative expiration estimate based on when rotation started, not the actual Helix expiration. It schedules the next rotation 15 days before that estimate. When using Azure Key Vault, the estimate is written as the secret's expiration. This applies when a token is rotated; existing secrets retain their current schedule until updated. Rotation still requires an operator, and the lifetime assumption must be updated if Helix's configuration changes.
+
 ## Examples
 These must be run in a context that can resolve the .net cli tool secret-manager, any repo that is onboarded to secret manager will have this set up. The tool can also be installed globally if that is prefered.
 
