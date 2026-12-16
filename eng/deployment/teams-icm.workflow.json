@@ -30,6 +30,15 @@
     "icmRoutingRuleId": {
       "type": "String"
     },
+    "pragueHoursIcmConnectorId": {
+      "type": "String"
+    },
+    "pragueHoursIcmRoutingRuleId": {
+      "type": "String"
+    },
+    "pragueHoursOwnership": {
+      "type": "Object"
+    },
     "defaultSeverity": {
       "type": "Int"
     },
@@ -85,6 +94,46 @@
         ]
       }
     },
+    "Compose_First_Processing_Utc": {
+      "type": "Compose",
+      "inputs": "@utcNow()",
+      "runAfter": {
+        "Compose_Message": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Compose_Prague_Local_Time": {
+      "type": "Compose",
+      "inputs": "@convertFromUtc(outputs('Compose_First_Processing_Utc'), 'Central Europe Standard Time')",
+      "runAfter": {
+        "Compose_First_Processing_Utc": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Initialize_Route_Selection": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "RouteKey",
+            "type": "string",
+            "value": "@if(and(greaterOrEquals(dayOfWeek(outputs('Compose_Prague_Local_Time')), 1), lessOrEquals(dayOfWeek(outputs('Compose_Prague_Local_Time')), 5), greaterOrEquals(int(formatDateTime(outputs('Compose_Prague_Local_Time'), 'HH')), 9), less(int(formatDateTime(outputs('Compose_Prague_Local_Time'), 'HH')), 17)), 'prague', 'default')"
+          },
+          {
+            "name": "RouteSelectedUtc",
+            "type": "string",
+            "value": "@{outputs('Compose_First_Processing_Utc')}"
+          }
+        ]
+      },
+      "runAfter": {
+        "Compose_Prague_Local_Time": [
+          "Succeeded"
+        ]
+      }
+    },
     "Reserve_Message": {
       "type": "Http",
       "inputs": {
@@ -100,6 +149,8 @@
           "ChannelId": "@{parameters('channelId')}",
           "MessageId": "@{outputs('Compose_Message')?['id']}",
           "MessageCreatedUtc": "@{outputs('Compose_Message')?['createdDateTime']}",
+          "RouteKey": "@{variables('RouteKey')}",
+          "RouteSelectedUtc": "@{variables('RouteSelectedUtc')}",
           "WorkflowRunId": "@{workflow()?['run']?['name']}",
           "UpdatedUtc": "@{utcNow()}"
         },
@@ -114,6 +165,9 @@
       },
       "runAfter": {
         "Compose_Row_Key": [
+          "Succeeded"
+        ],
+        "Initialize_Route_Selection": [
           "Succeeded"
         ]
       }
@@ -188,6 +242,52 @@
                     "Succeeded"
                   ]
                 }
+              },
+              "Restore_Route_Selection": {
+                "type": "If",
+                "expression": {
+                  "equals": [
+                    "@body('Get_Existing_State')?['RouteKey']",
+                    "prague"
+                  ]
+                },
+                "actions": {
+                  "Restore_Prague_Route": {
+                    "type": "SetVariable",
+                    "inputs": {
+                      "name": "RouteKey",
+                      "value": "prague"
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {
+                    "Restore_Default_Route": {
+                      "type": "SetVariable",
+                      "inputs": {
+                        "name": "RouteKey",
+                        "value": "default"
+                      }
+                    }
+                  }
+                },
+                "runAfter": {
+                  "Already_Replied": [
+                    "Succeeded"
+                  ]
+                }
+              },
+              "Restore_Route_Selected_Utc": {
+                "type": "SetVariable",
+                "inputs": {
+                  "name": "RouteSelectedUtc",
+                  "value": "@{if(empty(body('Get_Existing_State')?['RouteSelectedUtc']), outputs('Compose_First_Processing_Utc'), body('Get_Existing_State')?['RouteSelectedUtc'])}"
+                },
+                "runAfter": {
+                  "Restore_Route_Selection": [
+                    "Succeeded"
+                  ]
+                }
               }
             },
             "else": {
@@ -215,6 +315,23 @@
         ]
       }
     },
+    "Compose_Icm_Route": {
+      "type": "Compose",
+      "inputs": {
+        "key": "@variables('RouteKey')",
+        "selectedUtc": "@variables('RouteSelectedUtc')",
+        "connectorId": "@if(equals(variables('RouteKey'), 'prague'), parameters('pragueHoursIcmConnectorId'), parameters('icmConnectorId'))",
+        "routingRuleId": "@if(equals(variables('RouteKey'), 'prague'), parameters('pragueHoursIcmRoutingRuleId'), parameters('icmRoutingRuleId'))",
+        "team": "@if(equals(variables('RouteKey'), 'prague'), parameters('pragueHoursOwnership')?['team'], parameters('operationalContext')?['ownership']?['team'])",
+        "service": "@if(equals(variables('RouteKey'), 'prague'), parameters('pragueHoursOwnership')?['service'], parameters('operationalContext')?['ownership']?['service'])",
+        "reason": "@if(equals(variables('RouteKey'), 'prague'), 'ProdCon coverage hours (Monday-Friday 09:00-17:00 Europe/Prague)', 'Outside ProdCon coverage hours')"
+      },
+      "runAfter": {
+        "Accept_New_Or_Existing_Reservation": [
+          "Succeeded"
+        ]
+      }
+    },
     "Initialize_Plain_Text": {
       "type": "InitializeVariable",
       "inputs": {
@@ -227,7 +344,7 @@
         ]
       },
       "runAfter": {
-        "Accept_New_Or_Existing_Reservation": [
+        "Compose_Icm_Route": [
           "Succeeded"
         ]
       }
@@ -729,7 +846,7 @@
       "actions": {
         "Compose_IcM_Description": {
           "type": "Compose",
-          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), 'Request details', decodeUriComponent('%0A'), if(outputs('Compose_Is_Structured'), concat('Who/customer affected: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence or build/job URL: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action')), outputs('Compose_Raw_Plain_Text')), if(and(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), not(empty(body('Filter_Unresolved_Html_Links')))), concat(decodeUriComponent('%0A%0A'), 'Link note: Some links could not be normalized; use the original Teams message to verify their targets.'), ''), decodeUriComponent('%0A%0A'), 'Operational context', decodeUriComponent('%0A'), 'Owning team: ', parameters('operationalContext')?['ownership']?['team'], decodeUriComponent('%0A'), 'Owning service: ', parameters('operationalContext')?['ownership']?['service'], decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation before resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing information', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Operational context catalog: ', parameters('operationalContext')?['catalogVersion'], decodeUriComponent('%0A'), 'Teams message: ', outputs('Compose_Teams_Message_Url'), decodeUriComponent('%0A'), 'Teams message posted at: ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
+          "inputs": "@concat('Created from a ', if(outputs('Compose_Is_Structured'), 'structured', 'free-form'), ' root message in the Eng Services Requests channel.', decodeUriComponent('%0A%0A'), 'Request details', decodeUriComponent('%0A'), if(outputs('Compose_Is_Structured'), concat('Who/customer affected: ', outputs('Compose_Who'), decodeUriComponent('%0A'), 'Impact: ', outputs('Compose_Impact'), decodeUriComponent('%0A'), 'Affected service/infrastructure: ', outputs('Compose_Affected_Infrastructure'), decodeUriComponent('%0A'), 'Evidence or build/job URL: ', outputs('Compose_Evidence'), decodeUriComponent('%0A'), 'Requested action: ', outputs('Compose_Requested_Action')), outputs('Compose_Raw_Plain_Text')), if(and(equals(toLower(string(outputs('Compose_Message')?['body']?['contentType'])), 'html'), not(empty(body('Filter_Unresolved_Html_Links')))), concat(decodeUriComponent('%0A%0A'), 'Link note: Some links could not be normalized; use the original Teams message to verify their targets.'), ''), decodeUriComponent('%0A%0A'), 'Operational context', decodeUriComponent('%0A'), 'Owning team: ', outputs('Compose_Icm_Route')?['team'], decodeUriComponent('%0A'), 'Owning service: ', outputs('Compose_Icm_Route')?['service'], decodeUriComponent('%0A'), 'Routing: ', outputs('Compose_Icm_Route')?['reason'], ' (selected ', outputs('Compose_Icm_Route')?['selectedUtc'], ')', decodeUriComponent('%0A'), 'Playbook: ', outputs('Compose_Selected_Playbook')?['name'], decodeUriComponent('%0A'), 'Playbook link: ', outputs('Compose_Selected_Playbook')?['url'], decodeUriComponent('%0A'), 'Selection: ', outputs('Compose_Selected_Playbook')?['selection'], decodeUriComponent('%0A'), if(equals(outputs('Compose_Selected_Playbook')?['url'], parameters('operationalContext')?['intakeRunbook']?['url']), '', concat('DDFun intake runbook: ', parameters('operationalContext')?['intakeRunbook']?['url'], decodeUriComponent('%0A'))), decodeUriComponent('%0A'), 'Remediation guidance', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['remediationGuidance'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Validation before resolution', decodeUriComponent('%0A- '), join(outputs('Compose_Selected_Playbook')?['validationCriteria'], decodeUriComponent('%0A- ')), decodeUriComponent('%0A%0A'), 'Filing information', decodeUriComponent('%0A'), 'Filed by: ', outputs('Compose_Reporter'), decodeUriComponent('%0A'), 'Filing method: Engineering Services Request Intake', decodeUriComponent('%0A'), 'Operational context catalog: ', parameters('operationalContext')?['catalogVersion'], decodeUriComponent('%0A'), 'Teams message: ', outputs('Compose_Teams_Message_Url'), decodeUriComponent('%0A'), 'Teams message posted at: ', outputs('Compose_Message')?['createdDateTime'], decodeUriComponent('%0A'), 'Teams message ID: ', outputs('Compose_Message')?['id'])"
         },
         "Create_And_Parse_IcM": {
           "type": "Scope",
@@ -745,13 +862,13 @@
                   "Title": "@{outputs('Compose_Title')}",
                   "Description": "@{outputs('Compose_IcM_Description')}",
                   "Summary": "@{take(outputs('Compose_Impact'), 500)}",
-                  "TeamRoutingRuleId": "@{parameters('icmRoutingRuleId')}",
+                  "TeamRoutingRuleId": "@{outputs('Compose_Icm_Route')?['routingRuleId']}",
                   "Severity": "@{int(outputs('Compose_Severity'))}",
                   "Status": 1,
                   "SourceUserName": "@{outputs('Compose_Reporter')}",
                   "SourceOrigin": "Engineering Services Request Intake",
                   "AlertSourceIncidentId": "@{outputs('Compose_Row_Key')}",
-                  "IcmServiceConnectorId": "@{parameters('icmConnectorId')}",
+                  "IcmServiceConnectorId": "@{outputs('Compose_Icm_Route')?['connectorId']}",
                   "Tags": [
                     ".NET",
                     "DNCENG",
@@ -805,6 +922,8 @@
               "ChannelId": "@{parameters('channelId')}",
               "MessageId": "@{outputs('Compose_Message')?['id']}",
               "MessageCreatedUtc": "@{outputs('Compose_Message')?['createdDateTime']}",
+              "RouteKey": "@{variables('RouteKey')}",
+              "RouteSelectedUtc": "@{variables('RouteSelectedUtc')}",
               "IncidentId": "@{outputs('Compose_Incident_Id')}",
               "WorkflowRunId": "@{workflow()?['run']?['name']}",
               "UpdatedUtc": "@{utcNow()}"
@@ -829,7 +948,7 @@
           "type": "ApiConnection",
           "inputs": {
             "body": {
-              "messageBody": "<p>Created <a href=\"https://portal.microsofticm.com/imp/v5/incidents/details/@{outputs('Compose_Incident_Id')}/summary\">IcM @{outputs('Compose_Incident_Id')}</a> and routed it to .NET Eng Services Platform.</p>",
+              "messageBody": "<p>Created <a href=\"https://portal.microsofticm.com/imp/v5/incidents/details/@{outputs('Compose_Incident_Id')}/summary\">IcM @{outputs('Compose_Incident_Id')}</a> and routed it to @{outputs('Compose_Icm_Route')?['team']}.</p>",
               "parentMessageId": "@{outputs('Compose_Message')?['id']}",
               "recipient": {
                 "groupId": "@{parameters('teamId')}",
@@ -865,6 +984,8 @@
               "ChannelId": "@{parameters('channelId')}",
               "MessageId": "@{outputs('Compose_Message')?['id']}",
               "MessageCreatedUtc": "@{outputs('Compose_Message')?['createdDateTime']}",
+              "RouteKey": "@{variables('RouteKey')}",
+              "RouteSelectedUtc": "@{variables('RouteSelectedUtc')}",
               "IncidentId": "@{outputs('Compose_Incident_Id')}",
               "WorkflowRunId": "@{workflow()?['run']?['name']}",
               "UpdatedUtc": "@{utcNow()}"
@@ -900,6 +1021,8 @@
               "ChannelId": "@{parameters('channelId')}",
               "MessageId": "@{outputs('Compose_Message')?['id']}",
               "MessageCreatedUtc": "@{outputs('Compose_Message')?['createdDateTime']}",
+              "RouteKey": "@{variables('RouteKey')}",
+              "RouteSelectedUtc": "@{variables('RouteSelectedUtc')}",
               "FailureStage": "IcmProvider",
               "FailureStatusCode": "@{outputs('Create_Or_Update_IcM')?['statusCode']}",
               "WorkflowRunId": "@{workflow()?['run']?['name']}",
@@ -981,6 +1104,8 @@
               "ChannelId": "@{parameters('channelId')}",
               "MessageId": "@{outputs('Compose_Message')?['id']}",
               "MessageCreatedUtc": "@{outputs('Compose_Message')?['createdDateTime']}",
+              "RouteKey": "@{variables('RouteKey')}",
+              "RouteSelectedUtc": "@{variables('RouteSelectedUtc')}",
               "FailureStage": "TeamsReply",
               "IncidentId": "@{outputs('Compose_Incident_Id')}",
               "WorkflowRunId": "@{workflow()?['run']?['name']}",
@@ -1038,6 +1163,8 @@
                 "ChannelId": "@{parameters('channelId')}",
                 "MessageId": "@{outputs('Compose_Message')?['id']}",
                 "MessageCreatedUtc": "@{outputs('Compose_Message')?['createdDateTime']}",
+                "RouteKey": "@{variables('RouteKey')}",
+                "RouteSelectedUtc": "@{variables('RouteSelectedUtc')}",
                 "FailureStage": "Validation",
                 "WorkflowRunId": "@{workflow()?['run']?['name']}",
                 "UpdatedUtc": "@{utcNow()}"
@@ -1125,6 +1252,9 @@
           "Succeeded"
         ],
         "Compose_Selected_Playbook": [
+          "Succeeded"
+        ],
+        "Compose_Icm_Route": [
           "Succeeded"
         ]
       }

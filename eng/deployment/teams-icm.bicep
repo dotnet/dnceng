@@ -37,6 +37,12 @@ param icmConnectorId string = '8cddb144-a70a-47a7-8e12-3f49ec0d525e'
 @description('Routing rule for the .NET Eng Services Platform team. This is not the display name.')
 param icmRoutingRuleId string = 'PlatformIcmFireForget'
 
+@description('ICM service connector ID used during ProdCon coverage hours (Monday-Friday 09:00-17:00 Europe/Prague).')
+param pragueHoursIcmConnectorId string = 'a1ffbc13-4cc4-4162-bd1e-185304529505'
+
+@description('Routing rule used during ProdCon coverage hours. This is not the display name.')
+param pragueHoursIcmRoutingRuleId string = 'PragueIcmFireForget'
+
 @allowed([
   3
   4
@@ -187,6 +193,18 @@ resource logicApp 'Microsoft.Logic/workflows@2019-05-01' = {
       }
       icmRoutingRuleId: {
         value: icmRoutingRuleId
+      }
+      pragueHoursIcmConnectorId: {
+        value: pragueHoursIcmConnectorId
+      }
+      pragueHoursIcmRoutingRuleId: {
+        value: pragueHoursIcmRoutingRuleId
+      }
+      pragueHoursOwnership: {
+        value: {
+          team: 'FR DRI - Prague'
+          service: 'Helix'
+        }
       }
       defaultSeverity: {
         value: defaultSeverity
