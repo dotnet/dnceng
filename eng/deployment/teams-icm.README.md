@@ -5,8 +5,18 @@ in the `.NET Core Eng Services Partners` Team. It creates disabled-by-default Co
 Apps, a Microsoft Teams connection placeholder, durable Azure Table state, managed identities,
 Log Analytics diagnostics, and failed-run alerts.
 
-The target channel is `Eng Services Requests`. New incidents are created through the dedicated
-`.NET Eng Services Platform` connector under `.NET Release Infrastructure`:
+The target channel is `Eng Services Requests`. New incidents are routed by the time the processor
+first handles the root message:
+
+- **ProdCon coverage hours** (Monday-Friday, 09:00 inclusive to 17:00 exclusive, `Europe/Prague`
+  local time, following CET/CEST daylight-saving changes): the dedicated Prague connector routes
+  to `FR DRI - Prague` in the `Helix` IcM service.
+- **All other times**, including weekends: the dedicated `.NET Eng Services Platform` connector
+  under `.NET Release Infrastructure`.
+
+Holidays are not considered. The decision uses the workflow's first processing time, not the
+Teams message's posted time, and is stored with the durable intake state so retries and
+redeliveries keep the original destination even after a coverage boundary passes.
 
 | Setting | Value |
 | --- | --- |
@@ -17,10 +27,14 @@ The target channel is `Eng Services Requests`. New incidents are created through
 | IcM team | `.NET Eng Services Platform` (159084) |
 | IcM connector | `8cddb144-a70a-47a7-8e12-3f49ec0d525e` |
 | IcM routing rule | `PlatformIcmFireForget` |
+| ProdCon-hours IcM service | `Helix` (36438) |
+| ProdCon-hours IcM team | `FR DRI - Prague` (152198) |
+| ProdCon-hours IcM connector | `a1ffbc13-4cc4-4162-bd1e-185304529505` |
+| ProdCon-hours IcM routing rule | `PragueIcmFireForget` |
 | Teams identity | `dnceng-req-intake@microsoft.onmicrosoft.com` |
 | Credential vault | `HelixKV` |
 
-The connector and routing rule are fixed deployment configuration. Teams content cannot select
+The connectors and routing rules are fixed deployment configuration. Teams content cannot select
 an IcM destination, and the workflow accepts only Sev3 or Sev4. A free-form request defaults to
 Sev3 unless its content explicitly selects Sev4. Customers can optionally provide every field:
 
@@ -58,10 +72,10 @@ in Teams.
        - selects root threads newer than its durable watermark
        - advances the watermark only after selected messages succeed
   -> dnceng-teams-icm
-       - reserves the message ID in Azure Table Storage
+       - reserves the message ID and its time-based route in Azure Table Storage
        - extracts structured or free-form intake
        - adds versioned Eng Services operational context
-       - creates the fixed-route .NET Eng Services Platform IcM
+       - creates the IcM through the selected ProdCon-hours or Platform route
        - replies in the originating Teams thread
 1-minute recurrence
   -> dnceng-teams-icm-latency-monitor
@@ -256,7 +270,8 @@ During the attended rollout:
 1. Enable the connector, processor, and latency-monitor workflows through a Bicep deployment with
    `workflowEnabled=true`.
 2. Post one clearly labeled controlled root-thread request.
-3. Confirm one correctly routed .NET Eng Services Platform IcM, one thread reply, and `ReplyPosted` state.
+3. Confirm one IcM routed to the destination for the current time (FR DRI - Prague during ProdCon
+   coverage hours, otherwise .NET Eng Services Platform), one thread reply, and `ReplyPosted` state.
 4. Confirm a reply does not create an IcM and replaying the root does not create another IcM.
 5. Confirm the two-minute incomplete-thread alert objective and failed-run alert delivery.
 6. Resolve the controlled incident and keep the channel marked pre-launch until every Phase 2 gate
